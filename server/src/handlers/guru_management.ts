@@ -1,3 +1,6 @@
+import { db } from '../db';
+import { usersTable, guruTable, guruKelasAksesTable } from '../db/schema';
+import { eq, and } from 'drizzle-orm';
 import { 
   type CreateGuruInput,
   type UpdateGuruInput,
@@ -7,75 +10,185 @@ import {
 } from '../schema';
 
 export async function createGuru(input: CreateGuruInput): Promise<Guru> {
-  // This is a placeholder declaration! Real code should be implemented here.
-  // The goal of this handler is creating new teachers with associated user accounts
-  // It should create both user and guru records in a transaction
-  return Promise.resolve({
-    id: 0,
-    nama: input.nama,
-    nip: input.nip,
-    user_id: 0, // Should be actual user ID from created user
-    created_at: new Date(),
-    updated_at: new Date()
-  });
+  try {
+    // Create user and guru records in a transaction
+    const result = await db.transaction(async (tx) => {
+      // Create user record first
+      const userResult = await tx.insert(usersTable)
+        .values({
+          role: 'guru',
+          login_identifier: input.nip, // Use NIP as login identifier
+          password: input.password, // Should be hashed in production
+          nama_lengkap: input.nama
+        })
+        .returning()
+        .execute();
+
+      const user = userResult[0];
+
+      // Create guru record
+      const guruResult = await tx.insert(guruTable)
+        .values({
+          nama: input.nama,
+          nip: input.nip,
+          user_id: user.id
+        })
+        .returning()
+        .execute();
+
+      return guruResult[0];
+    });
+
+    return result;
+  } catch (error) {
+    console.error('Guru creation failed:', error);
+    throw error;
+  }
 }
 
 export async function getGuru(): Promise<Guru[]> {
-  // This is a placeholder declaration! Real code should be implemented here.
-  // The goal of this handler is fetching all teachers with their user information
-  return Promise.resolve([]);
+  try {
+    const result = await db.select()
+      .from(guruTable)
+      .execute();
+
+    return result;
+  } catch (error) {
+    console.error('Failed to fetch guru:', error);
+    throw error;
+  }
 }
 
 export async function getGuruById(id: number): Promise<Guru | null> {
-  // This is a placeholder declaration! Real code should be implemented here.
-  // The goal of this handler is fetching a specific teacher by ID with relations
-  return Promise.resolve(null);
+  try {
+    const result = await db.select()
+      .from(guruTable)
+      .where(eq(guruTable.id, id))
+      .execute();
+
+    return result[0] || null;
+  } catch (error) {
+    console.error('Failed to fetch guru by ID:', error);
+    throw error;
+  }
 }
 
 export async function getGuruByUserId(userId: number): Promise<Guru | null> {
-  // This is a placeholder declaration! Real code should be implemented here.
-  // The goal of this handler is fetching teacher information by their user ID
-  return Promise.resolve(null);
+  try {
+    const result = await db.select()
+      .from(guruTable)
+      .where(eq(guruTable.user_id, userId))
+      .execute();
+
+    return result[0] || null;
+  } catch (error) {
+    console.error('Failed to fetch guru by user ID:', error);
+    throw error;
+  }
 }
 
 export async function updateGuru(input: UpdateGuruInput): Promise<Guru> {
-  // This is a placeholder declaration! Real code should be implemented here.
-  // The goal of this handler is updating teacher information
-  return Promise.resolve({
-    id: input.id,
-    nama: input.nama || 'Updated Teacher',
-    nip: input.nip || 'Updated NIP',
-    user_id: 0,
-    created_at: new Date(),
-    updated_at: new Date()
-  });
+  try {
+    // Build update object with only provided fields
+    const updateData: Partial<typeof guruTable.$inferInsert> = {
+      updated_at: new Date()
+    };
+
+    if (input.nama !== undefined) {
+      updateData.nama = input.nama;
+    }
+    
+    if (input.nip !== undefined) {
+      updateData.nip = input.nip;
+    }
+
+    const result = await db.update(guruTable)
+      .set(updateData)
+      .where(eq(guruTable.id, input.id))
+      .returning()
+      .execute();
+
+    if (result.length === 0) {
+      throw new Error('Guru not found');
+    }
+
+    return result[0];
+  } catch (error) {
+    console.error('Guru update failed:', error);
+    throw error;
+  }
 }
 
 export async function deleteGuru(id: number): Promise<{ success: boolean; message: string }> {
-  // This is a placeholder declaration! Real code should be implemented here.
-  // The goal of this handler is deleting teachers (admin only, handle cascade properly)
-  return Promise.resolve({
-    success: true,
-    message: 'Teacher deleted successfully'
-  });
+  try {
+    await db.transaction(async (tx) => {
+      // Get guru record to find associated user
+      const guruResult = await tx.select()
+        .from(guruTable)
+        .where(eq(guruTable.id, id))
+        .execute();
+
+      if (guruResult.length === 0) {
+        throw new Error('Guru not found');
+      }
+
+      const guru = guruResult[0];
+
+      // Delete guru record first (this will handle FK constraints)
+      await tx.delete(guruTable)
+        .where(eq(guruTable.id, id))
+        .execute();
+
+      // Delete associated user record
+      await tx.delete(usersTable)
+        .where(eq(usersTable.id, guru.user_id))
+        .execute();
+    });
+
+    return {
+      success: true,
+      message: 'Teacher deleted successfully'
+    };
+  } catch (error) {
+    console.error('Guru deletion failed:', error);
+    throw error;
+  }
 }
 
 export async function assignGuruToKelas(input: CreateGuruKelasAksesInput): Promise<GuruKelasAkses> {
-  // This is a placeholder declaration! Real code should be implemented here.
-  // The goal of this handler is granting teachers access to additional classes
-  return Promise.resolve({
-    id: 0,
-    guru_id: input.guru_id,
-    kelas_id: input.kelas_id,
-    created_at: new Date()
-  });
+  try {
+    const result = await db.insert(guruKelasAksesTable)
+      .values({
+        guru_id: input.guru_id,
+        kelas_id: input.kelas_id
+      })
+      .returning()
+      .execute();
+
+    return result[0];
+  } catch (error) {
+    console.error('Guru-Kelas assignment failed:', error);
+    throw error;
+  }
 }
 
 export async function removeGuruFromKelas(guruId: number, kelasId: number): Promise<{ success: boolean; message: string }> {
-  // This is a placeholder declaration! Real code should be implemented here.
-  // The goal of this handler is removing teacher access from specific classes
-  return Promise.resolve({
-    success: true,
-    message: 'Teacher access removed from class successfully'
-  });
+  try {
+    const result = await db.delete(guruKelasAksesTable)
+      .where(
+        and(
+          eq(guruKelasAksesTable.guru_id, guruId),
+          eq(guruKelasAksesTable.kelas_id, kelasId)
+        )
+      )
+      .execute();
+
+    return {
+      success: true,
+      message: 'Teacher access removed from class successfully'
+    };
+  } catch (error) {
+    console.error('Guru-Kelas removal failed:', error);
+    throw error;
+  }
 }
